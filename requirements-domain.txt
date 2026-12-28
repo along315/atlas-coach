@@ -1,0 +1,1 @@
+# 业务层只使用 Python 标准库以及基础依赖中的 FastAPI、Pydantic、SQLAlchemy 和 httpx。

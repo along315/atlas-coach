@@ -1,0 +1,117 @@
+/* 训练设置与复盘区采用不同的信息层级，保持与公共侧栏相同的移动断点。 */
+[data-product="coach"] {
+.sidebar-footer .icon-btn, .brand .icon-btn { margin-left: auto; }
+.shop-label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 550; }
+.shop-label svg { color: var(--muted); }
+@media (max-width: 580px) {
+  .topbar { gap: 8px; }
+  .breadcrumb span, .breadcrumb > svg, .shop-label svg { display: none; }
+  .top-actions { flex-wrap: nowrap; gap: 6px; }
+  .top-actions .badge, .shop-label { white-space: nowrap; font-size: 11px; }
+  .page-head .actions { width: 100%; }
+}
+  .coach-planner, .coach-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(302px, 34%); gap: var(--gap); align-items: start; }
+  .coach-planner { grid-template-columns: minmax(322px, .93fr) minmax(0, 1.07fr); max-width: 1360px; }
+  .coach-feedback { position: sticky; top: calc(var(--top-height) + 8px); z-index: 12; box-shadow: var(--shadow); }
+  #coach-question { scroll-margin-top: calc(var(--top-height) + 68px); }
+  .coach-planner > *, .coach-layout > *, .coach-settings > * { min-width: 0; }
+  .coach-settings, .coach-levels { border: 0; padding: 0; }
+  .coach-settings { gap: 20px; }
+  .coach-settings textarea { min-height: 98px; }
+  .coach-settings input[type="range"] { cursor: pointer; }
+  .coach-presets { margin-top: -11px; gap: 6px; }
+  .coach-presets button { min-height: 28px; border: 0; background: #eef4f8; padding: 4px 10px; box-shadow: none; color: #425e78; font-size: 12px; }
+  .coach-presets button:hover { color: var(--primary-hover); background: var(--primary-soft); }
+  .coach-pair { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); gap: 15px; }
+  .coach-levels legend { padding: 0; margin: 0 0 8px; }
+  .coach-levels label { display: flex; align-items: center; cursor: pointer; gap: 10px; border: 1px solid var(--line); border-radius: 9px; padding: 14px; }
+  .coach-levels strong { flex-shrink: 0; }
+  .coach-levels label:has(:checked), .coach-levels label:hover { background: var(--primary-soft); border-color: #74bcb0; }
+  .coach-levels label:has(:checked) strong { color: var(--primary-hover); }
+  .coach-preview-title {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 19px 21px; margin-bottom: 9px;
+    background: radial-gradient(ellipse at top right, #337e78, transparent 65%), #183d50; border-radius: 10px; color: #cdfff3;
+  }
+  .coach-preview-title small { color: #c8e5e8; }
+  .coach-preview-title h3 { color: white; font-size: 19px; margin-top: 5px; }
+  .coach-plan-view { gap: 14px; font-size: 13px; }
+  .coach-numbers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px 0; }
+  .coach-numbers > div { display: grid; gap: 2px; text-align: center; }
+  .coach-numbers > div + div { border-left: 1px solid var(--line); }
+  .coach-numbers strong { font-size: 22px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+  .coach-pick { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; align-items: baseline; gap: 8px; padding: 13px 0; border-top: 1px solid var(--line); }
+  .coach-pick > span { font: 12px var(--mono); color: var(--primary); }
+  .coach-origin { font-size: 13px; min-width: 0; overflow-wrap: anywhere; }
+  .coach-origin summary { line-height: 1.9; }
+  .coach-origin summary svg { margin: 0 6px 0 2px; color: var(--primary); }
+  .coach-origin .kv { grid-template-columns: 62px minmax(0, 1fr); padding: 12px; border-radius: 8px; background: var(--subtle); font-size: 12px; gap: 8px; }
+  .coach-method { font-size: 13px; padding-block: 7px; }
+  .coach-method summary { color: var(--primary); }
+  .coach-method .timeline li { padding-bottom: 9px; }
+  .coach-method th, .coach-method td { font-size: 12px; padding: 9px; }
+  .coach-start { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; border-top: 1px solid var(--line); padding-top: 17px; margin-top: 15px; }
+  .coach-start span { color: var(--muted); font-size: 13px; }
+  .coach-start .primary { min-height: 43px; font-size: 14px; padding-inline: 22px; }
+  .coach-dialogue { display: flex; align-items: flex-start; gap: 13px; margin-block: 4px 10px; }
+  .coach-dialogue > span { flex: none; width: 37px; height: 37px; border-radius: 50%; display: grid; place-items: center; color: var(--primary); background: #dff3f0; }
+  .coach-dialogue h2 { font-size: clamp(16px, 1.28vw, 20px); font-weight: 600; line-height: 1.8; padding: 15px 19px; background: #f1f5f8; border-radius: 2px 14px 14px 14px; }
+  .question { gap: 19px; }
+  .question .coach-origin[open] { width: 100%; }
+  .question textarea { min-height: 190px; font-size: 15px; line-height: 1.8; }
+  .coach-navigator { display: flex; gap: 8px; flex-wrap: wrap; }
+  .coach-navigator button { width: 42px; min-height: 38px; padding: 4px; gap: 2px; position: relative; font-variant-numeric: tabular-nums; }
+  .coach-navigator button.filled { background: #e4f5f0; border-color: #b7e3d9; color: var(--primary); }
+  .coach-navigator button.current { background: var(--primary); color: white; border-color: var(--primary); }
+  .coach-navigator button svg { width: 11px; height: 11px; position: absolute; bottom: 2px; right: 1px; }
+  .coach-answers > div { padding: 16px 19px; border: 1px solid var(--line); border-radius: 9px; }
+  .coach-answers > div + div { background: #f0f9f6; border-color: #d2ebe4; }
+  .coach-answers > div + div h3 { color: var(--primary-hover); }
+  .coach-answers p { white-space: pre-wrap; line-height: 1.9; margin-top: 8px; }
+  .coach-score .score { margin-top: -10px; }
+  .coach-score .bar-row { grid-template-columns: 70px minmax(0, 1fr) auto; gap: 10px; }
+  .coach-score .bar-row b { min-width: 36px; }
+  .coach-score .inset { font-size: 13px; }
+  .coach-reasons { font-size: 13px; gap: 12px; }
+  .coach-reasons p { color: var(--muted); margin-top: 4px; line-height: 1.8; }
+  .coach-source-row, .coach-exam-row { display: grid; grid-template-columns: minmax(0, 1fr) 80px 110px; align-items: center; gap: 18px; border-top: 1px solid var(--line); padding-block: 15px; }
+  .coach-source-row { grid-template-columns: minmax(0, 1fr) 70px 72px; }
+  .coach-source-row > span, .coach-source-row > button { justify-self: end; }
+  .coach-source-row small { display: block; margin-top: 4px; }
+  .coach-goal, .coach-result { display: grid; gap: 5px; }
+  .coach-goal strong { font-size: 15px; }
+  .coach-result b { color: var(--primary); font-size: 17px; font-variant-numeric: tabular-nums; }
+  .coach-result { text-align: right; }
+  .coach-sync .actions { flex: 0 1 410px; }
+  @media (max-width: 1060px) and (min-width: 901px), (max-width: 780px) {
+    .coach-planner, .coach-layout { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (max-width: 560px) {
+    .coach-exam-row, .coach-source-row { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+    .coach-exam-row button, .coach-source-row > button { grid-column: 2; }
+    .coach-dialogue > span { display: none; }
+    .coach-dialogue h2 { padding: 12px 15px; }
+    .coach-levels label { padding: 12px 10px; gap: 7px; }
+    .coach-pick { grid-template-columns: minmax(0, 1fr) auto; }
+    .coach-pick > span { display: none; }
+    .coach-start button { width: 100%; }
+    .coach-sync .actions { flex: 1 1 100%; }
+  }
+}
+
+/* 商品编号与送审材料可以很长，窄屏按内容换行，防止挤出审核操作。 */
+[data-product="coach"] {
+  .coach-product { max-width: 100%; }
+  .coach-product input { flex: 1 1 130px; width: 150px; min-width: 0; }
+  .coach-local { overflow-wrap: anywhere; }
+  .coach-local .coach-settings { min-inline-size: 0; }
+  .coach-material { border-top: 1px solid var(--line); padding-top: 12px; }
+  .coach-material summary { cursor: pointer; line-height: 1.9; }
+  .coach-material p { margin-top: 5px; white-space: pre-wrap; }
+  .coach-material[open] summary { margin-bottom: 12px; }
+  .coach-material summary small { margin-inline-start: 10px; }
+  @media (max-width: 560px) {
+    .coach-local .coach-pair { grid-template-columns: minmax(0, 1fr); }
+    .coach-local .actions { flex-wrap: wrap; }
+    .coach-material summary small { display: block; margin: 0; }
+  }
+}
