@@ -3,7 +3,8 @@
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import JSON, Float, Index, String, Text, UniqueConstraint
+from pgvector.sqlalchemy import VECTOR
+from sqlalchemy import DDL, JSON, Float, Index, String, Text, UniqueConstraint, event, false
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .core import Base
@@ -82,12 +83,13 @@ class Source(Base):
     published_at: Mapped[str] = mapped_column(String(64))
     active: Mapped[bool] = mapped_column(default=True)
     withdrawn: Mapped[bool] = mapped_column(default=False)
+    is_sample: Mapped[bool] = mapped_column(default=False, server_default=false())
 
     def public(self) -> dict:
         """构建交卷前可见的来源。参数无，返回不含回答或原文的字典，无业务异常。"""
         label = "文章" if self.kind == "article" else "片段"
         return {
-            "id": self.id, "title": f"{self.scene} · {label} {self.article_id[:8]}",
+            "id": self.id, "sample": self.is_sample, "title": f"{self.scene} · {label} {self.article_id[:8]}",
             "kind": self.kind, "scene": self.scene, "confidence": self.confidence,
             "product_id": self.product_id, "version": self.version, "active": self.active,
             "source": self.source, "article_id": self.published_id or self.article_id,
@@ -125,6 +127,8 @@ class Exam(Base):
     submitted_at: Mapped[str | None] = mapped_column(String(40))
     original_score: Mapped[float | None] = mapped_column(Float)
     score: Mapped[float | None] = mapped_column(Float)
+    # 已经校验通过的逐题结果仅作恢复检查点，提交整卷前不能对外作为成绩发布。
+    grade_progress: Mapped[dict | None] = mapped_column(JSON(none_as_null=True))
     lease: Mapped[str | None] = mapped_column(String(36))
     lease_until: Mapped[float] = mapped_column(Float, default=0.0)
 
@@ -176,3 +180,20 @@ class Creation(Base):
     request_hash: Mapped[str] = mapped_column(String(64))
     token: Mapped[str] = mapped_column(String(36))
     expires: Mapped[float]
+
+
+class SourceVector(Base):
+    """以题源为唯一键保存批准版本的语义向量，模型指纹变化时只替换该来源的旧向量。"""
+
+    __tablename__ = "coach_source_vectors"
+    __table_args__ = (Index("ix_coach_vector_scope", "shop_id", "product_id", "model_key"),)
+    source_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    shop_id: Mapped[str] = mapped_column(String(100))
+    product_id: Mapped[str] = mapped_column(String(100))
+    version: Mapped[int]
+    model_key: Mapped[str] = mapped_column(String(240))
+    embedding: Mapped[list] = mapped_column(VECTOR(1024).with_variant(JSON(), "sqlite"))
+    indexed_at: Mapped[str] = mapped_column(String(40), default=now)
+
+# 在自动建表模式下先确认数据库具备 pgvector 类型，权限不足时明确停止，避免存成伪向量。
+event.listen(SourceVector.__table__, "before_create", DDL("CREATE EXTENSION IF NOT EXISTS vector").execute_if(dialect="postgresql"))

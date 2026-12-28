@@ -86,6 +86,7 @@ CREATE TABLE coach_sources (
     published_at VARCHAR(64) NOT NULL,
     active BOOLEAN NOT NULL,
     withdrawn BOOLEAN NOT NULL,
+    is_sample BOOLEAN DEFAULT false NOT NULL,
     PRIMARY KEY (id),
     UNIQUE (shop_id, product_id, mode, article_id, kind)
 );
@@ -112,6 +113,7 @@ CREATE TABLE coach_exams (
     submitted_at VARCHAR(40),
     original_score FLOAT,
     score FLOAT,
+    grade_progress JSON,
     lease VARCHAR(36),
     lease_until FLOAT NOT NULL,
     PRIMARY KEY (id),
@@ -164,6 +166,21 @@ CREATE TABLE coach_creation_leases (
     expires DOUBLE PRECISION NOT NULL,
     PRIMARY KEY (shop_id, student_id, request_id)
 );
+
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE coach_source_vectors (
+    source_id VARCHAR(36) NOT NULL,
+    shop_id VARCHAR(100) NOT NULL,
+    product_id VARCHAR(100) NOT NULL,
+    version INTEGER NOT NULL,
+    model_key VARCHAR(240) NOT NULL,
+    embedding VECTOR(1024) NOT NULL,
+    indexed_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (source_id)
+);
+
+CREATE INDEX ix_coach_vector_scope ON coach_source_vectors (shop_id, product_id, model_key);
 
 CREATE TABLE atlas_sessions (
     digest VARCHAR(64) NOT NULL,

@@ -64,13 +64,13 @@ def shortlist(
 
 def retrieve(
     session: Session, shop_id: str, product_id: str, mode: str, goal: str,
-    scene: str | None, min_confidence: float, count: int,
+    scene: str | None, min_confidence: float, count: int, sample: bool = False,
 ) -> tuple[dict, list[Source]]:
-    """生成检索计划。session 为会话，shop_id、product_id、mode、goal 为门店、商品、模式和目标字符串，scene 为可选场景，min_confidence 为置信度下限，count 为整数题数。返回计划字典与选中来源列表，数据库异常透传。"""
+    """生成检索计划。session 为会话，shop_id、product_id、mode、goal 为门店、商品、模式和目标字符串，scene 为可选场景，min_confidence 为置信度下限，count 为整数题数，sample 为是否仅使用演示资料。返回计划字典与选中来源列表，数据库异常透传。"""
     start = perf_counter()
     filters = [
         Source.shop_id == shop_id, Source.product_id == product_id, Source.mode == mode,
-        Source.active.is_(True), Source.confidence >= min_confidence,
+        Source.active.is_(True), Source.withdrawn.is_(False), Source.is_sample.is_(sample), Source.confidence >= min_confidence,
     ]
     if scene:
         filters.append(Source.scene == scene)

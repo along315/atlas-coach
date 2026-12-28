@@ -1,16 +1,19 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
 import { ArrowLeft, BadgeCheck, BookOpenCheck, Check, ChevronLeft, ChevronRight, ClipboardCheck, History, MessageCircle, PencilLine, RefreshCw, Save, Send, ShieldCheck } from "lucide-react";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { Origin, PlanView, RouteReceipt, difficultyNames, explain, time, type Plan, type Receipt, type Source } from "./CoachPlan";
 
 export type Summary = {
+  product_id?: string; sample?: boolean; assessment?: boolean;
   id: string; goal: string; difficulty: keyof typeof difficultyNames; status: "draft" | "submitted" | "graded" | "reviewed";
   version: number; student: string; student_id: string; question_count: number; created_at: string;
   submitted_at: string | null; score: number | null; original_score: number | null;
 };
 type Question = { id: string; prompt: string; source: Source; answer: string; reference?: string; evidence?: string };
 type RecordBase = { id: string; operator: string; operator_id: string; version: number; created_at: string };
+type Mark = { score: number; dimensions: Record<string, number>; reasons: Record<string, string>; provenance?: Receipt };
 type Grade = RecordBase & {
+  items?: (Mark & { question_id: string })[];
   score: number; dimensions: Record<string, number>; reasons: Record<string, string>; model: string; temperature: number;
   provenance?: Receipt;
 };
@@ -137,8 +140,24 @@ export default function CoachExam({ initial, warning, supervisor, onBack, onDirt
       setAnswers(savedAnswers(latest));
       setInfo(({ answers: "草稿已保存", submit: "交卷成功，已完成评分", grade: "评分记录已更新", review: "复核已保存", refresh: "答卷已刷新" })[action]);
     } catch (reason) {
-      const prefix = grading ? "已交卷，评分未确认。请刷新答卷后重试评分。 " : saved ? "已保存，回读失败，请刷新答卷。 " : "";
-      setError(prefix + explain(reason));
+      let message = grading ? "已交卷，评分未确认。请刷新答卷后重试评分。" : saved ? "已保存，回读失败，请刷新答卷。" : "";
+      // 写请求可能已经落库。仅查状态，不重发交卷或计费评分，草稿冲突时也不能静默覆盖本地答案。
+      if (action !== "refresh" && (!saved || grading) && (!(reason instanceof ApiError) ||
+        reason.status === 0 || reason.status === 409 || reason.status >= 500 || reason.status < 300)) {
+        try {
+          const current = await api<Exam>(path);
+          if (current.status !== "draft") {
+            setExam(current);
+            setAnswers(savedAnswers(current));
+            message = "已回读答卷，当前状态为「" + statuses[current.status] + "」。";
+          } else if (current.version !== exam.version) {
+            message = "服务端草稿已更新，本地回答仍保留。请先保留需要的内容，再刷新答卷。";
+          }
+        } catch {
+          message = "操作结果尚未确认，请先刷新答卷。";
+        }
+      }
+      setError(message + " " + explain(reason));
     } finally {
       setBusy("");
       onBusy(false);
@@ -170,7 +189,7 @@ export default function CoachExam({ initial, warning, supervisor, onBack, onDirt
   return <>
     <div className="page-head">
       <div><h1>{draft ? "模拟实战" : "答卷复盘"}</h1>
-        <p>{exam.student}　·　{difficultyNames[exam.difficulty]}　·　{count} 道开放题　·　{time(exam.submitted_at ?? exam.created_at)}</p></div>
+        <p>{exam.product_id || "未登记商品"}　·　{exam.sample ? "演示练习" : exam.assessment && exam.model_mode !== "local" ? "正式考核" : "训练练习"}　·　{exam.student}　·　{difficultyNames[exam.difficulty]}　·　{count} 道开放题　·　{time(exam.submitted_at ?? exam.created_at)}</p></div>
       <div className="actions"><button onClick={onBack} disabled={!!busy}><ArrowLeft />返回列表</button>
         <button onClick={refresh} disabled={!!busy}><RefreshCw />刷新答卷</button></div>
     </div>
@@ -208,7 +227,7 @@ export default function CoachExam({ initial, warning, supervisor, onBack, onDirt
         <details className="panel">
           <summary>组卷依据与题源</summary>
           <div className="stack"><strong>{exam.goal}</strong>
-            <small>答卷 {exam.id} · V{exam.version}<br />出题模型 {exam.model} · 温度 {exam.generation_temperature}</small>
+            <small>答卷 {exam.id} · V{exam.version}<br />{exam.model_mode === "local" ? "本地规则出题 · " + exam.model : "出题模型 " + exam.model + " · 温度 " + exam.generation_temperature}</small>
             <RouteReceipt data={exam.plan.generation} />
             <PlanView plan={exam.plan} /></div>
         </details>
@@ -237,7 +256,7 @@ export default function CoachExam({ initial, warning, supervisor, onBack, onDirt
         {exam.status === "submitted" && <section className="panel stack">
           <strong>答卷已锁定，等待评分</strong><button className="primary" disabled={!!busy} onClick={grade}>发起评分</button>
         </section>}
-        {!!exam.grades.length && <ScoreCard exam={exam} key={exam.grades.length} />}
+        {!!exam.grades.length && <ScoreCard exam={exam} index={index} key={exam.grades.length} />}
         {supervisor && !!exam.grades.length && <form className="panel stack" key={exam.reviews.length} onSubmit={review}>
           <div className="panel-head"><h2><ShieldCheck />主管复核</h2>
             <button type="button" className="small" disabled={!!busy} onClick={grade}><RefreshCw />重复评分</button></div>
@@ -251,11 +270,49 @@ export default function CoachExam({ initial, warning, supervisor, onBack, onDirt
   </>;
 }
 
-/** 呈现每次模型评分与波动，隔离主管总分。参数 exam 为 Exam，返回成绩卡，无异常。 */
-function ScoreCard({ exam }: { exam: Exam }) {
+/** 核对五维分值和依据。参数 mark 为 Mark 快照，返回是否完整有效的布尔值，无异常。 */
+function validMark(mark: Mark) {
+  if (!Number.isFinite(mark.score) || mark.score < 0 || mark.score > 100) return false;
+  for (const name of dimensions) {
+    const value = mark.dimensions?.[name];
+    if (!Number.isFinite(value) || value < 0 || value > 10 || typeof mark.reasons?.[name] !== "string" || !mark.reasons[name].trim()) return false;
+  }
+  return true;
+}
+
+/** 根据稳定题号取单题原始评分。参数 grade 为 Grade 评分、question 为 Question、index 为数字题序，返回明细元素，无异常。 */
+function QuestionMark({ grade, question, index }: { grade: Grade; question: Question; index: number }) {
+  if (!grade.items?.length) return <small>本轮未记录逐题评分。</small>;
+  // 评分顺序可以与试题顺序不同，禁止按数组下标或整卷均分拼出单题结果。
+  let match: Mark | undefined;
+  for (const item of grade.items) {
+    if (item.question_id !== question.id) continue;
+    if (match) return <p role="alert">单题评分重复，请核对记录。</p>;
+    match = item;
+  }
+  if (!match || !validMark(match)) return <p role="alert">该题评分不完整，请核对原始记录。</p>;
+  const details = [];
+  for (const name of dimensions) details.push(<div key={name}>
+    <strong>{name} · {match.dimensions[name]} 分</strong><p>{match.reasons[name]}</p>
+  </div>);
+  return <details className="coach-item">
+    <summary>第 {index + 1} 题评分 · {match.score} 分</summary>
+    <div className="stack">{details}
+      {match.provenance && <small>本题评分 · {match.provenance.mode === "local" ? "本地规则" : match.provenance.mode === "offline" ? "网关离线规则" : match.provenance.mode || "来源未确认"} · {match.provenance.model}</small>}
+      <RouteReceipt data={match.provenance} /></div>
+  </details>;
+}
+
+/** 呈现每次评分与波动，隔离主管总分。参数 exam 为 Exam、index 为数字题序，返回成绩卡，无异常。 */
+function ScoreCard({ exam, index }: { exam: Exam; index: number }) {
   const [round, setRound] = useState(exam.grades.length - 1);
   const grade = exam.grades[round];
   const stats = exam.volatility;
+  const source = grade.provenance?.mode;
+  const local = source === "local" || (!source && exam.model_mode === "local");
+  // 配置为网关不能证明上游用了模型，需以实际回执和逐题来源为准。
+  const method = local ? "本地规则评分" : source === "offline" ? "网关离线规则" :
+    source === "mixed" ? "多路评分" : source && ["cli", "appkey", "external"].includes(source) ? "模型评分" : "评分来源未确认";
   const bars = [];
   const options = [];
   const reasons = [];
@@ -263,6 +320,10 @@ function ScoreCard({ exam }: { exam: Exam }) {
   /** 切换机器评分批次。参数 event 为选择框事件，返回空，无异常。 */
   function choose(event: ChangeEvent<HTMLSelectElement>) { setRound(Number(event.target.value)); }
   for (const [i, item] of exam.grades.entries()) options.push(<option key={item.id} value={i}>{i === 0 ? "首评" : "第 " + (i + 1) + " 次"} · {item.score} 分</option>);
+  if (!validMark(grade)) return <section className="panel stack">
+    <label className="field">五维评分<select onChange={choose} value={round}>{options}</select></label>
+    <p role="alert">本轮五维评分记录不完整，请核对原始记录。</p>
+  </section>;
   for (const name of dimensions) {
     const points = grade.dimensions[name];
     sum += points;
@@ -275,12 +336,14 @@ function ScoreCard({ exam }: { exam: Exam }) {
     <div className="score">{exam.score}<small> / 100</small></div>
     <div className="divider" />
     <label className="field">五维评分<select onChange={choose} value={round}>{options}</select></label>
+    <small>{method} · {grade.model}</small>
     <div className="bars">{bars}</div>
     <small>五维均分 {Number((sum / 5).toFixed(3))} × 10 ≈ {grade.score} 分</small>
     <details><summary>查看评分依据</summary>
-      <div className="stack coach-reasons">{reasons}<small>{grade.model} · 温度 {grade.temperature}<br />{grade.operator} · {time(grade.created_at)}</small>
+      <div className="stack coach-reasons">{reasons}<small>{!local && source !== "offline" && <>温度 {grade.temperature}<br /></>}{grade.operator} · {time(grade.created_at)}</small>
         <RouteReceipt data={grade.provenance} /></div>
     </details>
+    <QuestionMark grade={grade} question={exam.questions[index]} index={index} />
     <div className="inset"><strong>评分波动 · 共 {stats.count} 次</strong>
       <p>范围 {stats.min} – {stats.max} 分</p><small>均分 {stats.mean}　总体标准差 {stats.stddev}</small></div>
   </section>;

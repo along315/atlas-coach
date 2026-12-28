@@ -113,7 +113,7 @@
     "/api/audit": {
       "get": {
         "summary": "Events",
-        "description": "按 Actor 店铺从 Session 分页读取审计，返回字典，越权或页码无效抛 403 或 422。",
+        "description": "按 Actor 店铺从 Session 分页读取审计，整数 limit 和 offset 限制范围，可选追踪串筛选；返回字典，越权或参数无效抛 HTTPException。",
         "operationId": "events_api_audit_get",
         "parameters": [
           {
@@ -134,6 +134,22 @@
               "type": "integer",
               "default": 0,
               "title": "Offset"
+            }
+          },
+          {
+            "name": "trace_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Trace Id"
             }
           }
         ],
@@ -156,6 +172,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ready": {
+      "get": {
+        "summary": "Ready",
+        "description": "接收 Request，仅返回包含 ready 布尔值的 JSONResponse，未就绪为 503，无预期异常。",
+        "operationId": "ready_ready_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/admin/readiness": {
+      "get": {
+        "summary": "Diagnostics",
+        "description": "按 Request 与已认证管理员 me（Actor）实时核验本店，返回字典，未登录或越权由依赖抛 HTTPException。",
+        "operationId": "diagnostics_api_admin_readiness_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Diagnostics Api Admin Readiness Get"
                 }
               }
             }
@@ -324,6 +378,144 @@
                   "type": "object",
                   "additionalProperties": true,
                   "title": "Response Review Source Api Sources Local  Submission Id  Review Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/products": {
+      "get": {
+        "summary": "Products",
+        "description": "分页发现商品。session 为会话，me 为登录身份，limit 与 offset 为分页整数，返回商品及可用题量字典，配置异常抛 503。",
+        "operationId": "products_api_products_get",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Products Api Products Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sources/index": {
+      "get": {
+        "summary": "Index Status",
+        "description": "读取当前商品索引。product_id 为商品编号，session 为会话，me 为身份，返回进度字典，配置或上游异常抛 HTTPException。",
+        "operationId": "index_status_api_sources_index_get",
+        "parameters": [
+          {
+            "name": "product_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{1,100}$",
+              "title": "Product Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Index Status Api Sources Index Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Build Index",
+        "description": "按缺失版本建立一批语义向量。body 为批量参数，session 为会话，me 为管理身份，返回进度，发布或权重变化、编码失败抛 HTTPException。",
+        "operationId": "build_index_api_sources_index_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IndexInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Build Index Api Sources Index Post"
                 }
               }
             }
@@ -1046,6 +1238,29 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "IndexInput": {
+        "properties": {
+          "product_id": {
+            "type": "string",
+            "pattern": "^[\\w-]{1,100}$",
+            "title": "Product Id"
+          },
+          "limit": {
+            "type": "integer",
+            "maximum": 128.0,
+            "minimum": 1.0,
+            "title": "Limit",
+            "default": 32
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "product_id"
+        ],
+        "title": "IndexInput",
+        "description": "限制显式建索引请求的商品和批量大小，模型地址、权限和来源只能由服务端选择。"
       },
       "Login": {
         "properties": {

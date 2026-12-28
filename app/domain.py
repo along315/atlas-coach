@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session, defer
 
 from .coach_ai import (
     GENERATION_TEMPERATURE, GRADING_TEMPERATURE, encode_material, evaluate, generate, grading_material,
-    model_config, model_label, volatility,
+    aggregate_items, model_config, model_label, validate_grade, volatility,
 )
+from .coach_index import catalog_state, embedding_key, production, retrieval_mode, router as index_router
+from .coach_semantic import semantic_plan
 from .coach_retrieval import retrieve
 from .coach_local import router as local_router
 from .coach_sources import check_live, guard_catalog, seed, sensitive, synchronize
@@ -24,6 +26,7 @@ from .core import Actor, audit, db, require
 __all__ = ["router", "seed"]
 router = APIRouter()
 router.include_router(local_router)
+router.include_router(index_router)
 logger = logging.getLogger(__name__)
 Student = Annotated[Actor, Depends(require("agent", "operator", "reviewer"))]
 Manager = Annotated[Actor, Depends(require("operator", "reviewer"))]
@@ -103,9 +106,9 @@ def log_failure(session: Session, me: Actor, action: str, key: str, error: Excep
 def list_sources(session: Database, me: Student, product_id: Product = "TRAVEL-01",
                  limit: int = Query(100, ge=1, le=200), offset: int = Query(0, ge=0)) -> dict:
     """列出题源元数据。session 为会话，me 为身份，product_id 为商品编号，limit 和 offset 为分页整数。返回列表及模式，配置或数据库异常透传。"""
-    catalog = session.get(Catalog, (me.shop_id, product_id))
+    catalog, sample = catalog_state(session, me.shop_id, product_id)
     mode = catalog.mode if catalog else "local"
-    scope = (Source.shop_id == me.shop_id, Source.product_id == product_id, Source.mode == mode)
+    scope = (Source.shop_id == me.shop_id, Source.product_id == product_id, Source.mode == mode, Source.is_sample.is_(sample))
     items = session.scalars(select(Source).options(defer(Source.body), defer(Source.question))
                             .where(*scope).order_by(Source.active.desc(), Source.scene, Source.article_id,
                                                     Source.kind).offset(offset).limit(limit))
@@ -113,6 +116,7 @@ def list_sources(session: Database, me: Student, product_id: Product = "TRAVEL-0
                              .distinct().order_by(Source.scene).limit(200))
     return {
         "mode": mode, "model_mode": model_config()[0], "scenes": list(scenes),
+        "retrieval_mode": retrieval_mode(), "production": production(), "sample": sample,
         "items": [item.public() for item in items],
         "total": session.scalar(select(func.count()).select_from(Source).where(*scope)),
     }
@@ -121,6 +125,8 @@ def list_sources(session: Database, me: Student, product_id: Product = "TRAVEL-0
 @router.post("/sources/sync")
 def sync_sources(body: SyncInput, session: Database, me: Manager) -> dict:
     """同步审核来源。body 为同步参数，session 为会话，me 为管理身份，返回同步计数，外部异常或目录并发更新抛 HTTPException。"""
+    if production() and "product_id" not in body.model_fields_set:
+        raise HTTPException(422, "正式同步必须指定商品")
     reject_sensitive(body.q)
     try:
         return synchronize(session, me, body.product_id, body.q)
@@ -153,11 +159,25 @@ def withdraw(source_id: str, body: Revision, session: Database, me: Manager) -> 
 
 def make_plan(session: Session, me: Actor, body: PlanInput) -> tuple[dict, list[Source], int]:
     """按身份获得题源计划。session 为会话，me 为身份，body 为筛选对象，返回计划、来源和目录修订号，敏感文本抛 HTTPException。"""
+    if production() and "product_id" not in body.model_fields_set:
+        raise HTTPException(422, "正式考核必须指定商品")
     reject_sensitive(body.goal, body.scene or "")
-    catalog = session.get(Catalog, (me.shop_id, body.product_id))
-    plan, selected = retrieve(session, me.shop_id, body.product_id, catalog.mode if catalog else "local",
-                              body.goal, body.scene or None, body.min_confidence, body.count)
-    return plan, selected, catalog.revision if catalog else 0
+    catalog, sample = catalog_state(session, me.shop_id, body.product_id)
+    revision = catalog.revision if catalog else 0
+    mode = catalog.mode if catalog else "local"
+    if retrieval_mode() == "semantic":
+        plan, selected = semantic_plan(session, me, body.product_id, mode, sample, body.goal, body.scene or None,
+                                       body.min_confidence, body.count)
+    else:
+        plan, selected = retrieve(session, me.shop_id, body.product_id, mode, body.goal,
+                                  body.scene or None, body.min_confidence, body.count, sample=sample)
+        plan.update(retrieval_mode="lexical", planner={"mode": "rule", "model": "intent-lexical-v1"},
+                    embedding_model=None, dimensions=None, sample=sample)
+    plan.update(product_id=body.product_id, assessment=production())
+    if catalog and session.scalar(select(Catalog.revision).where(
+            Catalog.shop_id == me.shop_id, Catalog.product_id == body.product_id)) != revision:
+        raise HTTPException(409, "规划期间题库发生变化，请重新规划")
+    return plan, selected, revision
 
 
 @router.post("/plan")
@@ -185,7 +205,13 @@ def summary(record: Exam) -> dict:
     """构造答卷摘要。record 为试卷对象，返回公开字段字典，无业务异常。"""
     fields = ("id", "goal", "difficulty", "status", "version", "student", "student_id",
               "created_at", "submitted_at", "score", "original_score")
-    return {key: getattr(record, key) for key in fields} | {"question_count": len(record.questions)}
+    source = record.questions[0]["source"] if record.questions else {}
+    # 历史版本缺少用途证据时保守标为练习，不能通过切换环境把旧卷变成正式成绩。
+    return {key: getattr(record, key) for key in fields} | {
+        "question_count": len(record.questions), "product_id": record.plan.get("product_id", source.get("product_id")),
+        "sample": record.plan.get("sample", any(q["source"].get("reviewer") == "合成审核员" for q in record.questions)),
+        "assessment": record.plan.get("assessment") is True,
+    }
 
 
 def detail(session: Session, record: Exam) -> dict:
@@ -208,6 +234,10 @@ def detail(session: Session, record: Exam) -> dict:
             model.shop_id == record.shop_id, model.exam_id == record.id, model.version <= record.version
         ).order_by(model.version))
         target.extend({key: getattr(row, key) for key in common + fields} for row in rows)
+    for grade in grades:
+        receipt = dict(grade["provenance"])
+        grade["items"] = receipt.pop("items", [])
+        grade["provenance"] = receipt
     return summary(record) | {
         "plan": record.plan, "questions": questions, "grades": grades, "reviews": reviews,
         "volatility": volatility([grade["score"] for grade in grades]), "model_mode": record.model_mode,
@@ -221,6 +251,9 @@ def list_exams(session: Database, me: Student, scope: Literal["mine", "review"] 
                offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=200)) -> dict:
     """分页查询本人或主管工作台。session 为会话，me 为身份，scope 为范围字符串，offset、limit 为分页整数。返回摘要列表，越权抛 403。"""
     filters = [Exam.shop_id == me.shop_id]
+    if production():
+        # 历史练习与样本不加入正式考核列表，仍保留原始档案以便对账。
+        filters.extend([Exam.plan["assessment"].as_boolean().is_(True), Exam.plan["sample"].as_boolean().is_(False)])
     if scope == "review":
         if me.role not in SUPERVISORS:
             raise HTTPException(403, "仅主管可查看复核队列")
@@ -229,7 +262,7 @@ def list_exams(session: Database, me: Student, scope: Literal["mine", "review"] 
     else:
         filters.append(Exam.student_id == me.user_id)
         time_column = Exam.created_at
-    items = session.scalars(select(Exam).where(*filters).options(defer(Exam.plan), defer(Exam.answers))
+    items = session.scalars(select(Exam).where(*filters).options(defer(Exam.answers))
                             .order_by(time_column.desc(), Exam.id).offset(offset).limit(limit))
     return {
         "items": [summary(item) for item in items],
@@ -250,12 +283,12 @@ def claim_creation(session: Session, me: Actor, request_id: str, fingerprint: st
     previous = session.get(Creation, key)
     if previous is None:
         session.add(Creation(shop_id=me.shop_id, student_id=me.user_id, request_id=request_id,
-                             request_hash=fingerprint, token=token, expires=stamp + 180))
+                             request_hash=fingerprint, token=token, expires=stamp + 1200))
     else:
         result = session.execute(update(Creation).where(
             Creation.shop_id == me.shop_id, Creation.student_id == me.user_id, Creation.request_id == request_id,
             Creation.request_hash == fingerprint, Creation.expires <= stamp,
-        ).values(token=token, expires=stamp + 180))
+        ).values(token=token, expires=stamp + 1200))
         if not result.rowcount:
             raise HTTPException(409, "请求正在组卷或参数已变更，请稍后刷新")
     try:
@@ -275,6 +308,8 @@ def create_exam(body: ExamInput, session: Database, me: Student) -> dict:
                                    Exam.request_id == request_id)
     existing = session.scalar(statement)
     if existing:
+        if production() and existing.plan.get("assessment") is not True:
+            raise HTTPException(409, "该请求号已用于历史练习，请使用新的正式考核编号")
         if existing.request_hash != fingerprint:
             raise HTTPException(409, "请求号已用于不同组卷参数")
         return detail(session, existing)
@@ -285,6 +320,8 @@ def create_exam(body: ExamInput, session: Database, me: Student) -> dict:
         # 两次查询之间可能刚好有另一请求完成落卷并释放租约，必须在耗费模型资源前复核。
         existing = session.scalar(statement)
         if existing:
+            if production() and existing.plan.get("assessment") is not True:
+                raise HTTPException(409, "该请求号已用于历史练习，请使用新的正式考核编号")
             if existing.request_hash != fingerprint:
                 raise HTTPException(409, "请求号已用于不同组卷参数")
             session.execute(delete(Creation).where(*owned))
@@ -303,6 +340,11 @@ def create_exam(body: ExamInput, session: Database, me: Student) -> dict:
             encode_material(grading_material(questions, {item["id"]: "答" * 100 for item in questions}))
         # 模型调用可能持续较长时间，完成后再向 P02 核对，避免期间发生撤回或重新发布。
         check_live(me, selected)
+        if plan["retrieval_mode"] == "semantic" and embedding_key() != (
+                plan["embedding_model"] + "@" + plan["embedding_version"]):
+            raise HTTPException(409, "出题期间索引模型发生变化，请重新规划")
+        if production() and (mode, model) != model_config():
+            raise HTTPException(409, "考官模型配置发生变化，请重新组卷")
         guard_catalog(session, me, body.product_id, revision, False)
         if not session.execute(delete(Creation).where(*owned, Creation.expires > time.time())).rowcount:
             raise HTTPException(409, "组卷租约已失效，请刷新或重试")
@@ -353,7 +395,7 @@ def save(exam_id: str, body: AnswersInput, session: Session, me: Actor, submit: 
     answers = record.answers | body.answers
     if submit and not all(answers.get(key, "").strip() for key in keys):
         raise HTTPException(422, "请完成所有题目后再交卷")
-    if submit and record.model_mode == "gateway":
+    if submit and record.model_mode != "local":
         # 在锁卷前检查完整消息长度，给学员保留修订超长答案的机会。
         encode_material(grading_material(record.questions, answers))
     values = {"answers": answers, "version": record.version + 1}
@@ -378,21 +420,61 @@ def submit_exam(exam_id: str, body: AnswersInput, session: Database, me: Student
     return save(exam_id, body, session, me, True)
 
 
+def grade_locked(session: Session, me: Actor, record: Exam, token: str) -> dict:
+    """评审锁定试卷。session 为会话，me 为身份，record 为试卷，token 为租约，返回整卷分和明细，检查点损坏或租约失效抛 HTTPException。"""
+    ids = [question["id"] for question in record.questions]
+    if len(set(ids)) != len(ids) or not ids or set(ids) != set(record.answers):
+        raise HTTPException(409, "答卷题号重复或作答不完整，已阻止评分")
+    if record.model_mode == "local":
+        return evaluate(me, record.model_mode, record.model, record.questions, record.answers)
+    progress = record.grade_progress or {}
+    saved = progress.get("items", []) if progress.get("version") == record.version else []
+    if (not isinstance(saved, list) or len(saved) > len(ids)
+            or [row.get("question_id") for row in saved if isinstance(row, dict)] != ids[:len(saved)]):
+        raise HTTPException(409, "待恢复成绩与本次试卷题号不一致")
+    items = []
+    for row in saved:
+        grade = validate_grade({"dimensions": row.get("dimensions"), "reasons": row.get("reasons")})
+        receipt = row.get("provenance")
+        if (not isinstance(receipt, dict) or (production() and receipt.get("mode") not in {"cli", "appkey", "external"})
+                or row.get("score") != grade["score"]):
+            raise HTTPException(409, "待恢复成绩的模型或分值不一致")
+        items.append(row)
+    for question in record.questions[len(saved):]:
+        result = evaluate(me, record.model_mode, record.model, [question], record.answers)
+        item, = result["provenance"]["items"]
+        if item["question_id"] != question["id"]:
+            raise HTTPException(502, "模型结果未绑定到当前题号")
+        items.append(item)
+        # 只有当前版本与租约仍匹配时才能保存进度；后续某题失败时不再重复调用已成功的题目。
+        change_exam(session, me, record, {"grade_progress": {"version": record.version, "items": items}},
+                    Exam.lease == token, Exam.lease_until > time.time())
+        session.commit()
+    return aggregate_items(items, record.model_mode, record.model)
+
+
 @router.post("/exams/{exam_id}/grade")
 def grade_exam(exam_id: str, body: Revision, session: Database, me: Student) -> dict:
     """运行首次评分或主管重评。exam_id 为编号，body 为版本，session 为会话，me 为身份。返回含所有评分的试卷，权限、租约或模型异常抛 HTTPException。"""
     record = find_exam(session, me, exam_id)
     check_revision(record, body.version, ("submitted", "graded", "reviewed"))
+    if production() and (record.plan.get("assessment") is not True or record.plan.get("sample") is not False
+                         or record.model_mode == "local"):
+        raise HTTPException(409, "练习卷或来源无法确认的旧试卷不能进入正式评分")
+    if production() and (record.model_mode, record.model) != model_config():
+        raise HTTPException(409, "考核使用的评审模型已变更，请复核模型授权")
     first = record.status == "submitted"
     if not first and me.role not in SUPERVISORS:
         raise HTTPException(403, "仅主管可以发起重复评分")
     token, stamp = uid(), time.time()
-    change_exam(session, me, record, {"lease": token, "lease_until": stamp + 90}, Exam.lease_until <= stamp)
+    # 每道题都会独立推理，租约覆盖最长单题模型预算和最终事务，避免合法长卷被另一请求接管。
+    budget = 90 if record.model_mode == "local" else 315 * len(record.questions) + 30
+    change_exam(session, me, record, {"lease": token, "lease_until": stamp + budget}, Exam.lease_until <= stamp)
     session.commit()
     try:
-        result = evaluate(me, record.model_mode, record.model, record.questions, record.answers)
+        result = grade_locked(session, me, record, token)
         version = record.version + 1
-        changes = {"version": version, "lease": None, "lease_until": 0.0}
+        changes = {"version": version, "lease": None, "lease_until": 0.0, "grade_progress": None}
         # 重评用于校准稳定性，既不替代首评，也不让后续模型操作覆盖主管决定。
         if first:
             changes.update(score=result["score"], original_score=result["score"], status="graded")
@@ -419,6 +501,11 @@ def review_exam(exam_id: str, body: ReviewInput, session: Database, me: Supervis
     """追加主管校准记录。exam_id 为试卷编号，body 为复核分和理由，session 为会话，me 为主管。返回新详情，非法分值或并发修改抛 HTTPException。"""
     record = find_exam(session, me, exam_id)
     check_revision(record, body.version, ("graded", "reviewed"))
+    if production() and (record.plan.get("assessment") is not True or record.plan.get("sample") is not False
+                         or record.model_mode == "local"):
+        raise HTTPException(409, "练习成绩不能进入正式校准")
+    if production() and me.user_id == record.student_id:
+        raise HTTPException(403, "正式答卷需要另一名主管校准")
     reject_sensitive(body.reason)
     version = record.version + 1
     change_exam(session, me, record, {

@@ -22,7 +22,7 @@ export default function CoachShell<T extends string>({ user, current, pages, mod
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const sidebar = useRef<HTMLElement>(null);
-  const shop = user.shop_id === "shop-a" ? "A 店" : user.shop_id === "shop-b" ? "B 店" : user.shop_id;
+  const shop = user.shop_id;
 
   /** 展开移动导航。无参数、返回值或异常。 */
   function showMenu() {

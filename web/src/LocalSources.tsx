@@ -11,12 +11,12 @@ type Submission = {
   reviewed_at: string | null; source_id: string | null;
 };
 type Props = {
-  productId: string; user: User; reload: (offset: number) => Promise<void>;
+  productId: string; production: boolean; user: User; reload: (offset: number) => Promise<void>;
   disabled: boolean; onBusy: (busy: boolean) => void;
 };
 
 /** 以商品和角色为边界管理本地材料。参数 props 为 Props，返回送审与审核界面，网络异常在页面展示。 */
-export default function LocalSources({ productId, user, reload, disabled, onBusy }: Props) {
+export default function LocalSources({ productId, production, user, reload, disabled, onBusy }: Props) {
   const [records, setRecords] = useState<{ items: Submission[]; total: number }>();
   const [status, setStatus] = useState("pending");
   const [offset, setOffset] = useState(0);
@@ -97,6 +97,7 @@ export default function LocalSources({ productId, user, reload, disabled, onBusy
       setStatus(row.status);
       setNotice("已提交「" + row.source + "」 · " + states[row.status]);
       refresh();
+      await reload(0);
     } catch (reason) {
       setError(explain(reason));
     } finally {
@@ -129,7 +130,9 @@ export default function LocalSources({ productId, user, reload, disabled, onBusy
 
   const entries = [];
   for (const row of records?.items ?? []) {
-    const canReview = user.role === "admin" || (user.role === "reviewer" && row.author_id !== user.user_id);
+    // 生产审核需要第二位操作者，只有明确的非生产管理员可以自审合成材料。
+    const canReview = (user.role === "admin" || user.role === "reviewer") &&
+      (row.author_id !== user.user_id || (user.role === "admin" && production === false));
     /** 绑定当前不可变快照。参数 event 为表单事件，无返回值，审核异常由 review 处理。 */
     function decide(event: FormEvent<HTMLFormElement>) { void review(event, row); }
     entries.push(<details className="coach-material" key={row.id}>
@@ -140,6 +143,7 @@ export default function LocalSources({ productId, user, reload, disabled, onBusy
         <div><strong>参考回答</strong><p>{row.body}</p></div>
         {row.reviewed_at && <div><strong>{row.reviewer} · {time(row.reviewed_at)}</strong><p>{row.reason}</p>
           {row.source_id && <small>已发布题源 · {row.source_id}</small>}</div>}
+        {row.status === "pending" && !canReview && <small>等待另一位主管或管理员审核。</small>}
         {row.status === "pending" && canReview && <form className="stack" onSubmit={decide}>
           <label className="field">审核意见<textarea name="reason" required maxLength={500} rows={2} disabled={disabled} /></label>
           <div className="actions"><select aria-label="审核结论" name="decision" required defaultValue="" disabled={disabled}>

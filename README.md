@@ -2,13 +2,13 @@
 
 从审核过的知识组织销售训练，比较选题的相关性和多样性。学员可存草稿、交卷并查看逐项依据，主管可复核和校准成绩。
 
-[查看实机操作视频 · 30.9 秒](docs/media/walkthrough.mp4)　[快速启动](docs/QUICKSTART.md)　[接口清单](docs/API.md)　[工程实现](docs/ENGINEERING.md)　[验收记录](docs/VERIFICATION.md)
+[查看实机操作视频 · 21.2 秒](docs/media/walkthrough.mp4)　[五轮复审与复验](docs/RELEASE.md)　[快速启动](docs/QUICKSTART.md)　[接口清单](docs/API.md)　[工程实现](docs/ENGINEERING.md)　[验收记录](docs/VERIFICATION.md)
 
 ![销售训练营的操作工作台](docs/media/overview.png)
 
 ## 运行自己的实例
 
-需要 Linux、Bash、Docker Engine 和 Compose 插件、Buildx、Python 3、OpenSSL、GNU coreutils 与 flock。使用能读取此私有仓库的 GitHub 账号。Docker 会构建前后端并准备 PostgreSQL，首次启用 CLI 时会下载本地模型。无需在宿主机安装 Node 或单独维护 PostgreSQL。
+需要 Linux、Bash、Docker Engine 和 Compose 插件、Buildx、Python 3、OpenSSL、GNU coreutils 与 flock。公开仓库可以直接克隆。Docker 会构建前后端并准备 PostgreSQL，首次启用 CLI 时会下载本地模型。无需在宿主机安装 Node 或单独维护 PostgreSQL。
 
 ```bash
 git clone https://github.com/along315/atlas-coach.git
@@ -21,9 +21,26 @@ curl -fsS http://127.0.0.1:8620/health
 
 打开 [本机工作台](http://127.0.0.1:8620/)，使用刚创建的账号和交互输入的口令登录。默认仅监听回环地址。远程部署需要 HTTPS 代理，按[正式部署与恢复](docs/QUICKSTART.md)初始化。
 
-在题源管理核对销售场景和可用资料。启用 P02 时先同步已发布题源。先用一道题检查命题与参考事实的对应关系，再保存答卷、交卷并查看主管复核记录。
+## 从一条入园手册题源做到首次评分
+
+1. 培训运营或管理员在「题源管理」输入商品编号 `GARDEN-PASS` 并点「切换商品」。在「本地题源审核」点「新建题源」，来源名称填“植物园入园手册”，销售场景填“商品介绍”，置信度填 `95`。
+2. 客户问题填“植物园通行证如何激活？”，参考回答填“在植物园入口扫码激活。”并「提交审核」。同店销售主管或管理员核对原文，填写审核意见，选「通过并发布」并「提交审核结论」。使用本地题源无需先同步 P02。
+3. 正式环境需单独配置可达的向量服务 `COACH_EMBED_BASE_URL` 和已安装的 `COACH_EMBED_MODEL`。在「检索索引」点「构建一批向量」直到待处理为零。默认文字 CLI 可用于规划、出题和评分，无法生成这些向量。演练使用词面检索时可跳过建索引。
+4. 同店销售学员（`agent`）在「实战训练」选同一商品，训练目标填“练习解答植物园通行证激活问题”，题目数量选 1，难度选「基础」。点击「预览组卷」核对命中题源后「开始训练」，作答后点「交卷评分」→「确认交卷」。在「我的答卷」核对参考回答与逐题五维依据。若已锁卷但评分中断，刷新后仅「发起评分」。
 
 [题源管理](docs/SOURCES.md)
+
+## 多样化组卷与逐题评分
+
+可以选择向量检索，按场景和知识来源筛题并去重。评分绑定题号和知识版本，每题保留维度、理由和审核记录。
+
+题目和评分在岗位使用前须由主管校准。使用个人数据前先明确告知及留存范围。
+
+[业务复核](docs/BUSINESS_REVIEW.md) · [页面复核](docs/FRONTEND_REVIEW.md) · [部署与账号](docs/DEPLOYMENT_REVIEW.md) · [升级和回退](docs/UPGRADE.md) · [就绪检查](docs/READINESS.md)
+
+下图来自本机 HTTPS 配置，使用独立空库创建管理员后登录。没有导入演练数据。部署时先用 `/health` 确认进程存活，再检查 `/ready` 和管理员接口 `/api/admin/readiness`。上游凭据及模型效果另行验收。
+
+![销售训练营首次登录](docs/media/production.png)
 
 ## 复现视频中的案例
 
@@ -72,6 +89,10 @@ flowchart LR
 
 | 命令 | 作用 |
 |---|---|
+| `./scripts/verify-release.sh fresh` | 用正式配置从版本 SQL 建立独立空库，检查两店权限、会话与本仓业务 |
+| `./scripts/verify-release.sh upgrade` | 通过 Git 历史恢复上版结构，带数据升级并执行相同检查 |
+| `./scripts/atlas.sh account create editor shop-a operator 运营` | 交互创建独立岗位账号 |
+| `./scripts/atlas.sh account revoke editor shop-a operator` | 撤销该账号已有会话 |
 | `./scripts/atlas.sh config` | 校验配置，不输出完整密钥 |
 | `./scripts/atlas.sh test` | 构建页面并在隔离容器中运行后端测试 |
 | `./scripts/atlas.sh logs app` | 查看近期应用日志 |

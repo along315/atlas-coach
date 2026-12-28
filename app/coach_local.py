@@ -1,5 +1,6 @@
 """本地题源的独立待审区，只有审核通过才会在正式题库中产生可组卷的记录。"""
 
+import os
 import re
 import unicodedata
 from typing import Annotated, Literal
@@ -134,7 +135,7 @@ def review_source(submission_id: str, body: DecisionInput, session: Database, me
         SourceSubmission.id == submission_id, SourceSubmission.shop_id == me.shop_id))
     if not row:
         raise HTTPException(404, "未找到本店送审记录")
-    if me.role != "admin" and row.author_id == me.user_id:
+    if (me.role != "admin" or os.getenv("ATLAS_ENV") == "production") and row.author_id == me.user_id:
         raise HTTPException(403, "请由另一位主管或管理员审核本人提交的题源")
     if row.version != body.version or row.status != "pending":
         raise HTTPException(409, "该记录已处理或版本已变更")

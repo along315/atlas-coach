@@ -1,5 +1,6 @@
 """销售题源导入与撤回控制。外部发布以 P02 的审核记录为准。"""
 
+import os
 import re
 import unicodedata
 from typing import Annotated
@@ -77,6 +78,13 @@ def publication(raw: object, me: Actor, product_id: str) -> Publication:
     if any(sensitive(value) for value in (item.question, item.recommended_reply, item.text,
                                          item.source, item.scene, item.reviewer)):
         raise HTTPException(502, "P02 发布记录含敏感信息，请在源端复审")
+    # 题源标签和场景在交卷前可见，同步时同时校验文章与片段，阻断把参考原文塞进元数据。
+    public = (item.question, item.source, item.scene, item.product_id, item.reviewer, item.source_version or "")
+    for answer in (item.recommended_reply, item.chunk_text or item.text):
+        normalized = re.sub(r"\W", "", unicodedata.normalize("NFKC", answer)).casefold()
+        if not normalized or any(normalized in re.sub(r"\W", "", unicodedata.normalize("NFKC", value)).casefold()
+                                 for value in public):
+            raise HTTPException(502, "公开题源字段含参考答案，请在来源端复审")
     return item
 
 
@@ -217,6 +225,8 @@ def synchronize(session: Session, me: Actor, product_id: str, q: str) -> dict:
 
 def seed(session: Session, shop_id: str) -> None:
     """装载本地审核样本。session 为数据库会话，shop_id 为合成店铺字符串，无返回，数据库异常透传，由调用方提交。"""
+    if os.getenv("ATLAS_ENV") == "production":
+        raise HTTPException(403, "正式环境禁止导入演示题源")
     product_id = "TRAVEL-01"
     if session.get(Catalog, (shop_id, product_id)):
         return
@@ -245,7 +255,7 @@ def seed(session: Session, shop_id: str) -> None:
     published = now()
     for index, (scene, question, answer) in enumerate(examples, 1):
         session.add(Source(
-            shop_id=shop_id, product_id=product_id, mode="local", article_id=f"ART-{index:03d}",
+            shop_id=shop_id, product_id=product_id, mode="local", is_sample=True, article_id=f"ART-{index:03d}",
             chunk_id=f"SEG-{index:03d}", kind="article" if index % 2 else "chunk",
             source=f"合成审核库-{index:03d}", version=1, scene=scene, question=question,
             body=answer, confidence=round(0.99 - (index - 1) % 3 * 0.04, 2),

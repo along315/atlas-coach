@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type Mou
 import { ArrowRight, BookOpen, ChevronRight, ClipboardList, CloudDownload, FileCheck2, GraduationCap, History, RefreshCw, Search, ShieldCheck, Target, Undo2, type LucideIcon } from "lucide-react";
 import { api, type User } from "./api";
 import CoachShell from "./CoachShell";
-import CoachPlan, { difficultyNames, explain, Origin, Pager, pageSize, productId as defaultProduct, time, type Catalog, type Source } from "./CoachPlan";
+import CoachPlan, { difficultyNames, explain, Origin, Pager, pageSize, time, type Catalog, type Source } from "./CoachPlan";
+import { ProductPicker, IndexPanel } from "./CoachCatalog";
 import LocalSources from "./LocalSources";
 import CoachExam, { ExamStatus, type Exam, type Summary } from "./CoachExam";
 import "./atlas.css";
@@ -29,7 +30,9 @@ export default function Product({ user }: { user: User }) {
   const [exam, setExam] = useState<Exam>();
   const [warning, setWarning] = useState("");
   const [catalog, setCatalog] = useState<Catalog>();
-  const [productId, setProductId] = useState(defaultProduct);
+  const [productId, setProductId] = useState("");
+  const [menuReady, setMenuReady] = useState(false);
+  const [menuRevision, setMenuRevision] = useState(0);
   const [offset, setOffset] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -40,6 +43,7 @@ export default function Product({ user }: { user: User }) {
 
   /** 按数值偏移 start 和可选商品编号 target 读取审核目录，返回 Promise<void>，请求错误显示在页面内。 */
   async function readCatalog(start: number, target = productId) {
+    if (!target) return;
     const id = ++serial.current;
     setLoading(true);
     setError("");
@@ -48,6 +52,7 @@ export default function Product({ user }: { user: User }) {
       if (serial.current === id) {
         setCatalog(result);
         setOffset(start);
+        setMenuRevision(id);
       }
     } catch (reason) {
       if (serial.current === id) {
@@ -59,16 +64,13 @@ export default function Product({ user }: { user: User }) {
     }
   }
 
-  /** 加载本店商品与模式。无参数和返回值，异常已由读取函数处理。 */
+  /** 重试读取当前商品。无参数和返回值，错误由目录读取函数展示。 */
   function initialize() {
-    if (allowed) void readCatalog(0);
+    if (allowed && productId) void readCatalog(0);
   }
-  useEffect(initialize, [allowed]);
 
-  /** 根据切换表单事件 event 选择商品，返回空值，接口错误由目录加载函数处理。 */
-  function switchProduct(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const next = String(new FormData(event.currentTarget).get("product") ?? "").trim();
+  /** 切换到已选商品。参数 next 为商品编号字符串，返回空，无异常。 */
+  function switchProduct(next: string) {
     if (!next || next === productId || busy || loading) return;
     // 先清除旧商品页面，防止慢请求期间误将旧表单或组卷计划提交给新商品。
     setCatalog(undefined);
@@ -113,9 +115,11 @@ export default function Product({ user }: { user: User }) {
     window.scrollTo(0, 0);
   }
 
+  /** 从空库直接开始备课。无参数、返回值或异常。 */
+  function prepare() { visit("题源管理"); }
   const mode = exam?.model_mode ?? catalog?.model_mode;
   return <CoachShell<Page> user={user} pages={allowed ? pages : []} current={page} onVisit={visit}
-    mode={mode ? mode === "local" ? "离线模式" : mode === "cli" ? "本地 CLI" : mode === "appkey" ? "AppKey" : "模型网关" : ""}>
+    mode={mode ? mode === "local" ? "本地规则" : mode === "cli" ? "本地 CLI" : mode === "appkey" ? "AppKey" : "模型网关" : ""}>
     {!allowed ? <p className="notice warning">当前账号没有销售训练权限，请使用学员、运营或主管账号登录。</p> :
       exam ? <>
         {pending && <div className="notice warning between" role="alert">有尚未保存的回答。
@@ -128,17 +132,24 @@ export default function Product({ user }: { user: User }) {
             page === "我的答卷" ? "继续未完成的训练，或回看每次回答与评分依据。" :
             page === "主管复核" ? "查看本店已提交的答卷，核对评分依据并记录校准意见。" :
             "维护本店的审核文章和片段，查看每条题源的发布版本。"}</p></div>
-          {(page === "题源管理" || page === "实战训练") && <form className="actions coach-product" key={productId + page} onSubmit={switchProduct}>
-            <input name="product" aria-label="商品编号" required maxLength={100} defaultValue={productId} disabled={busy || loading} />
-            <button disabled={busy || loading}>切换商品</button>
-          </form>}
+
         </div>
+        {(page === "实战训练" || page === "题源管理") && <ProductPicker current={productId} manager={manager}
+          disabled={busy || loading} revision={menuRevision} select={switchProduct} refreshSources={initialize} ready={setMenuReady} />}
         {page === "我的答卷" || page === "主管复核" ?
           <ExamList key={page} review={page === "主管复核"} onOpen={open} onBusy={setBusy} /> :
           error ? <div className="notice danger between" role="alert">{error}<button onClick={initialize}>重试</button></div> :
-          !catalog ? <p className="loading">读取审核题源中…</p> : page === "题源管理" ?
-          <SourceLibrary user={user} productId={productId} catalog={catalog} offset={offset} loading={loading} reload={readCatalog} onBusy={setBusy} /> :
-          <CoachPlan productId={productId} catalog={catalog} onCreate={open} onBusy={setBusy} />}
+          !productId && menuReady ? <section className="panel empty"><BookOpen /><h2>尚未选择可用商品</h2>
+            <p>{manager ? "输入商品编号并切换，可新建题源或同步已审核知识。" : "请选择有可用题源的商品，或联系运营准备资料。"}</p>
+            {manager && page !== "题源管理" && <button onClick={prepare}>前往题源管理</button>}</section> :
+          !catalog ? <p className="loading">读取审核题源中…</p> : catalog.production && catalog.sample ?
+          <p className="notice danger">生产环境禁止使用演示题源，请切换商品。</p> : page === "题源管理" ?
+          <SourceLibrary key={productId} user={user} productId={productId} catalog={catalog} offset={offset} loading={loading} reload={readCatalog} onBusy={setBusy} /> :
+          catalog.production && (catalog.model_mode === "local" || catalog.retrieval_mode !== "semantic") ?
+          <p className="notice danger" role="alert">正式考核的模型或语义检索未就绪，请联系管理员。</p> :
+          !catalog.scenes.length ? <section className="panel empty"><BookOpen /><h2>该商品暂无可用题源</h2>
+            {manager ? <button onClick={prepare}>前往题源管理</button> : <p>请选择其他商品或联系运营。</p>}</section> :
+          <CoachPlan key={productId} productId={productId} catalog={catalog} onCreate={open} onBusy={setBusy} />}
       </>}
   </CoachShell>;
 }
@@ -197,11 +208,12 @@ function ExamList({ review, onOpen, onBusy }: HistoryProps) {
   const rows = [];
   for (const item of data?.items ?? []) {
     if (state && item.status !== state) continue;
-    if (!(item.student + item.goal + item.id).toLowerCase().includes(term.trim().toLowerCase())) continue;
+    if (!([item.student, item.goal, item.id, item.product_id].join(" ")).toLowerCase().includes(term.trim().toLowerCase())) continue;
     rows.push(<div key={item.id} className="coach-exam-row">
       <div className="coach-goal"><div className="actions"><ExamStatus status={item.status} />
         <small>{difficultyNames[item.difficulty]} · {item.question_count} 题 · V{item.version}</small></div>
         <strong>{item.goal}</strong>
+        <small>{item.product_id || "未登记商品"} · {item.sample ? "演示练习" : item.assessment ? "正式考核" : "训练练习"}</small>
         <small>{item.student}　·　{time(item.submitted_at ?? item.created_at)}</small></div>
       <div className="coach-result"><b>{item.score == null ? "—" : item.score + " 分"}</b>
         {item.original_score != null && <small>首评 {item.original_score}</small>}</div>
@@ -211,7 +223,7 @@ function ExamList({ review, onOpen, onBusy }: HistoryProps) {
   return <section className="panel">
     <div className="panel-head"><h2>{review ? <FileCheck2 /> : <ClipboardList />}{review ? "已交答卷" : "训练记录"} {data && "· " + data.total}</h2>
       <div className="actions">
-        <div className="search"><Search /><input aria-label="搜索本页答卷" name="term" placeholder="本页目标、学员或答卷号" value={term} onChange={filter} /></div>
+        <div className="search"><Search /><input aria-label="搜索本页答卷" name="term" placeholder="本页目标、商品、学员或答卷号" value={term} onChange={filter} /></div>
         <select aria-label="本页答卷状态" value={state} onChange={filter}><option value="">本页全部状态</option>
           {!review && <option value="draft">作答中</option>}<option value="submitted">待评分</option><option value="graded">已评分</option><option value="reviewed">已复核</option></select>
         <button onClick={refresh} disabled={loading}><RefreshCw />刷新</button>
@@ -321,8 +333,10 @@ function SourceLibrary({ user, productId, catalog, offset, loading, reload, onBu
     </div>);
   }
   return <>
-    {catalog.mode === "local" && <LocalSources productId={productId} user={user} reload={reload}
+    {catalog.sample && <p className="notice warning">该商品包含演示题源，仅用于练习。</p>}
+    {catalog.mode === "local" && <LocalSources productId={productId} production={catalog.production} user={user} reload={reload}
       disabled={locked || sync || !!selected} onBusy={localBusy} />}
+    <IndexPanel productId={productId} catalog={catalog} disabled={locked || sync || !!selected} lock={localBusy} />
     <form className="panel between coach-sync" onSubmit={prepareSync}>
       <div><h2>同步审核知识</h2><small>从对话数据工坊获取已发布资料</small></div>
       <div className="actions"><input name="query" aria-label="同步关键词" placeholder="关键词，留空同步全部" value={query} onChange={edit} maxLength={100} disabled={locked} />

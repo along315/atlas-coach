@@ -8,19 +8,22 @@ export type Source = {
   product_id: string; active: boolean; source: string; article_id: string; chunk_id: string;
   reviewer: string; published_at: string; mode: "local" | "p02"; knowledge_id: string; source_version: string;
 };
-export type Catalog = { items: Source[]; scenes: string[]; mode: "local" | "p02"; model_mode: "local" | "gateway" | "cli" | "appkey"; total: number };
+export type Catalog = { sample: boolean; production: boolean; retrieval_mode: "lexical" | "semantic"; items: Source[]; scenes: string[]; mode: "local" | "p02"; model_mode: "local" | "gateway" | "cli" | "appkey"; total: number };
 type Metrics = { count: number; duplicate_rate: number; coverage: number; relevance: number };
-export type Receipt = { call_id?: string | null; policy_version?: number | null; provider?: string | null };
+export type Receipt = {
+  mode?: string; model?: string; temperature?: number; id_origin?: string; calls?: number; fallback?: boolean;
+  usage?: { prompt_tokens?: number; completion_tokens?: number; total_tokens?: number }; call_id?: string | null; policy_version?: number | null; provider?: string | null };
 export type Plan = {
   topics: string[]; rounds: { query: string; hits: number }[]; candidates: number; selected: Source[];
   mmr: Metrics; baseline: Metrics; duration_ms: number; min_confidence: number; scene: string | null;
-  generation?: Receipt;
+  generation?: Receipt; planner?: Receipt; sample?: boolean; product_id?: string; assessment?: boolean; embedding_version?: string;
+  embedding_model?: string | null; dimensions?: number | null; retrieval_mode?: "lexical" | "semantic";
 };
 type PreviewProps = { productId: string; catalog: Catalog; onCreate: (exam: Exam, warning: string) => void; onBusy: (value: boolean) => void };
-const goals = ["向首次出行的客户介绍远行服务包", "客户觉得价格太高，如何回应异议并推进成交？", "安抚有售后顾虑的客户，避免不当承诺"];
+const goals = ["向首次咨询的客户介绍商品和服务", "客户觉得价格太高，如何回应异议并推进成交？", "安抚有售后顾虑的客户，避免不当承诺"];
 export const difficultyNames = { easy: "基础", medium: "进阶", hard: "挑战" };
 export const pageSize = 20;
-export const productId = "TRAVEL-01";
+
 
 /** 格式化本地时间。参数 value 为 ISO 字符串，返回日期时间字符串，无异常。 */
 export function time(value: string) {
@@ -34,11 +37,15 @@ export function explain(reason: unknown) {
 
 /** 显示网关实际返回的可追溯字段。参数 data 为可选 Receipt，返回回执元素或空，无异常。 */
 export function RouteReceipt({ data }: { data?: Receipt }) {
-  if (!data?.call_id && data?.policy_version == null && !data?.provider) return null;
+  if (!data || (!data.call_id && data.policy_version == null && !data.provider && !data.usage && data.calls == null)) return null;
   return <dl className="kv">
-    {data.call_id && <><dt>调用编号</dt><dd className="mono">{data.call_id}</dd></>}
+    {data.model && <><dt>实际模型</dt><dd>{data.model}</dd></>}
+    {data.call_id && <><dt>{data.id_origin === "adapter" ? "适配器编号" : data.id_origin === "provider" ? "供应商编号" : "调用编号"}</dt><dd className="mono">{data.call_id}</dd></>}
+    {data.usage?.total_tokens != null && <><dt>总用量</dt><dd>{data.usage.total_tokens} Token</dd></>}
+    {data.calls != null && <><dt>模型调用</dt><dd>{data.calls} 次</dd></>}
+    {data.fallback === true && <><dt>路由切换</dt><dd>已切到备用通道</dd></>}
     {data.policy_version != null && <><dt>策略版本</dt><dd>V{data.policy_version}</dd></>}
-    {data.provider && <><dt>模型通道</dt><dd>{data.provider === "primary" ? "主通道" : "备用通道"}</dd></>}
+    {data.provider && <><dt>模型通道</dt><dd>{data.provider === "primary" ? "主通道" : data.provider === "backup" ? "备用通道" : data.provider}</dd></>}
   </dl>;
 }
 
@@ -107,6 +114,11 @@ export function PlanView({ plan }: { plan: Plan }) {
     <details className="coach-method">
       <summary><Waypoints size={16} /> 检索过程与基线对比</summary>
       <div className="stack">
+        <strong>{plan.retrieval_mode === "semantic" ? "多轮语义向量检索" : plan.retrieval_mode === "lexical" ? "多轮词面检索" : "历史检索方式未记录"}</strong>
+        {plan.planner && <><small>主题规划 · {plan.planner.mode === "rule" ? "规则" : plan.planner.mode === "unused" ? "未执行" : plan.planner.mode}　{plan.planner.model}
+            {plan.planner.temperature != null && " · 温度 " + plan.planner.temperature}</small>
+          <RouteReceipt data={plan.planner} /></>}
+        {plan.embedding_model && <small>向量模型 · {plan.embedding_model}　{plan.dimensions} 维{plan.embedding_version && <><br />向量版本 {plan.embedding_version}</>}</small>}
         <small>场景 {plan.scene || "全部"} · 最低置信度 {percent(plan.min_confidence)} · 耗时 {plan.duration_ms} ms</small>
         <ol className="timeline">{rounds}</ol>
         <div className="table-wrap"><table aria-label="组卷检索对比"><thead>
@@ -120,7 +132,9 @@ export function PlanView({ plan }: { plan: Plan }) {
 
 /** 选择训练难度并获取最新计划。参数 props 为 PreviewProps 目录和创建回调，返回组卷区，无外抛异常。 */
 export default function CoachPlan({ productId: selectedProduct, catalog, onCreate, onBusy }: PreviewProps) {
-  const firstGoal = selectedProduct === productId ? goals[0] : "向首次咨询的客户介绍商品和服务";
+  const firstGoal = goals[0];
+  // 仅明确标记为离线演示的词面检索可自动预览，生产规划必须由操作者发起。
+  const automatic = catalog.sample && catalog.production === false && catalog.retrieval_mode === "lexical" && catalog.model_mode === "local";
   const [goal, setGoal] = useState(firstGoal);
   const [scene, setScene] = useState("");
   const [count, setCount] = useState(3);
@@ -129,10 +143,12 @@ export default function CoachPlan({ productId: selectedProduct, catalog, onCreat
   const [plan, setPlan] = useState<Plan>();
   const [previewError, setPreviewError] = useState("");
   const [createError, setCreateError] = useState("");
-  const [refresh, setRefresh] = useState(0);
+  const [request, setRequest] = useState<{ body: string }>();
+  const [searching, setSearching] = useState(false);
+  const [planBody, setPlanBody] = useState("");
   const [creating, setCreating] = useState(false);
   const retry = useRef({ payload: "", id: "" });
-  const eligible = goal.trim().length > 0;
+  const eligible = goal.trim().length > 0 && typeof catalog.production === "boolean" && typeof catalog.sample === "boolean";
   const body = JSON.stringify({ product_id: selectedProduct, goal: goal.trim(), scene: scene || null, count, min_confidence: floor / 100 });
 
   /** 输入稳定后预览，清除过期结果以免按旧计划组卷。无参数，返回清理函数或空，无异常。 */
@@ -140,31 +156,41 @@ export default function CoachPlan({ productId: selectedProduct, catalog, onCreat
     setPlan(undefined);
     setPreviewError("");
     setCreateError("");
-    if (!eligible) return;
+    setSearching(false);
+    if (!eligible || (!automatic && request?.body !== body)) return;
+    setSearching(true);
     const controller = new AbortController();
     /** 执行计划请求。无参数，返回 Promise<void>，忽略被取消的请求。 */
     async function load() {
       try {
         const data = await api<Plan>("/api/plan", { method: "POST", body, signal: controller.signal });
-        if (!controller.signal.aborted) setPlan(data);
+        if (controller.signal.aborted) return;
+        if (data.product_id !== selectedProduct) throw new Error("商品与组卷结果不匹配，请重新预览。");
+        if (catalog.production && (data.sample !== false || !data.assessment || data.retrieval_mode !== "semantic" || catalog.model_mode === "local")) throw new Error("生产环境仅可使用正式题源。");
+        if (data.sample !== catalog.sample || data.retrieval_mode !== catalog.retrieval_mode) throw new Error("题源或检索方式已变更，请刷新商品后重试。");
+        setPlanBody(body);
+        setPlan(data);
       } catch (reason) {
         if (!controller.signal.aborted) setPreviewError(explain(reason));
+      } finally {
+        if (!controller.signal.aborted) setSearching(false);
       }
     }
-    const timer = window.setTimeout(load, 330);
+    const timer = window.setTimeout(load, automatic ? 330 : 0);
     /** 切换条件时取消旧请求。无参数、返回值或异常。 */
     return function cancel() {
       window.clearTimeout(timer);
       controller.abort();
     };
   }
-  useEffect(preview, [body, refresh, eligible]);
+  useEffect(preview, [body, request, eligible, automatic, catalog.production, selectedProduct]);
 
   /** 重试预览。无参数、返回值或异常。 */
-  function reload() { setRefresh(refresh + 1); }
+  function reload() { setRequest({ body }); }
   /** 修改条件。参数 event 为表单控件事件，返回空，无异常。 */
   function edit(event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) {
     const { name, value } = event.currentTarget;
+    if (name !== "difficulty") setRequest(undefined);
     if (name === "goal") setGoal(value);
     if (name === "scene") setScene(value);
     if (name === "floor") setFloor(Number(value));
@@ -173,12 +199,13 @@ export default function CoachPlan({ productId: selectedProduct, catalog, onCreat
   }
   /** 使用一个可编辑的训练目标。参数 event 为按钮点击事件，返回空，无异常。 */
   function suggest(event: MouseEvent<HTMLButtonElement>) {
+    if (goal !== event.currentTarget.value) setRequest(undefined);
     setGoal(event.currentTarget.value);
   }
   /** 以可重试的请求号创建答卷并回读。参数 event 为表单事件，返回 Promise<void>，异常保留在组卷页。 */
   async function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!eligible || creating || !plan || plan.selected.length < count) return;
+    if (!eligible || creating || searching || !plan || planBody !== body || plan.selected.length < count) return;
     setCreating(true);
     onBusy(true);
     setCreateError("");
@@ -210,7 +237,7 @@ export default function CoachPlan({ productId: selectedProduct, catalog, onCreat
   for (let i = 1; i <= 10; i++) counts.push(<option value={i} key={i}>{i} 题</option>);
   return <form className="coach-planner" onSubmit={create}>
     <section className="panel">
-      <div className="panel-head"><h2><Target />训练目标</h2><span className="badge neutral">{selectedProduct === productId ? "远行服务包" : selectedProduct}</span></div>
+      <div className="panel-head"><h2><Target />训练目标</h2><span className="badge neutral">{selectedProduct} · {catalog.sample ? "演示" : catalog.production ? "生产" : "练习"}</span></div>
       <fieldset className="stack coach-settings" disabled={creating}>
         <label className="field"><span className="between">想练习什么？<small>{goal.length} / 300</small></span>
           <textarea name="goal" required maxLength={300} value={goal} rows={3} onChange={edit} placeholder="描述想要解决的客户问题" />
@@ -236,15 +263,20 @@ export default function CoachPlan({ productId: selectedProduct, catalog, onCreat
     </section>
     <section className="panel coach-preview">
       <div className="panel-head"><h2><ScanSearch />组卷预览</h2>
-        <button className="small" type="button" onClick={reload} disabled={creating || !eligible}><RefreshCw />重新预览</button></div>
+        <button className="small" type="button" onClick={reload} disabled={creating || !eligible || searching}><RefreshCw />{plan ? "重新预览" : "预览组卷"}</button></div>
       <div className="coach-preview-title"><div><small>{catalog.mode === "local" ? "本地审核库" : "对话数据工坊"} · {selectedProduct}</small>
         <h3>{difficultyNames[difficulty as keyof typeof difficultyNames]}实战 · {count} 道开放题</h3></div><BookMarked size={35} /></div>
-      {!eligible ? <p className="empty">填写训练目标后自动预览。</p> : previewError ? <p className="notice danger" role="alert">{previewError}</p>
-        : plan ? <PlanView plan={plan} /> : <p className="loading" role="status"><Sparkles size={16} /> 正在检索审核题源…</p>}
+      <div className="coach-path"><span>{catalog.retrieval_mode === "semantic" ? "模型规划 · 语义向量检索" : "规则拆解 · 词面检索"}</span>
+        <span>{catalog.model_mode === "local" ? "本地规则出题与评分" : "出题与评分 · " + catalog.model_mode}</span></div>
+      {!eligible ? <p className="empty">{!goal.trim() ? "请填写训练目标。" : "题源用途未确认，请刷新商品目录。"}</p> : previewError ? <p className="notice danger" role="alert">{previewError}</p>
+        : plan && planBody === body ? <PlanView plan={plan} /> : searching ? <p className="loading" role="status"><Sparkles size={16} /> 正在检索审核题源…</p>
+        : <div className="empty"><p>设置好训练目标后，点击「预览组卷」。</p>
+          {catalog.retrieval_mode === "semantic" && <small>规划与向量查询会调用模型服务。</small>}</div>}
       {plan && plan.selected.length < count && <p className="notice warning" role="alert">符合条件的题源只有 {plan.selected.length} 条。请减少题量或放宽筛选条件。</p>}
       {createError && <p className="notice danger" role="alert">{createError}</p>}
+      {catalog.model_mode !== "local" && <small>开始训练会重新检索并调用模型出题，实际入选题源以答卷为准。</small>}
       <div className="coach-start"><span><ListChecks size={16} /> 交卷后查看五维评分</span>
-        <button className="primary" disabled={!plan || plan.selected.length < count || creating}>{creating ? "正在组卷…" : "开始训练"}<ArrowRight /></button></div>
+        <button className="primary" disabled={!plan || planBody !== body || searching || plan.selected.length < count || creating}>{creating ? "正在组卷…" : "开始训练"}<ArrowRight /></button></div>
     </section>
   </form>;
 }

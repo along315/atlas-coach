@@ -1,1 +1,2 @@
-# 业务层只使用 Python 标准库以及基础依赖中的 FastAPI、Pydantic、SQLAlchemy 和 httpx。
+# PostgreSQL 语义检索使用原生向量类型和余弦距离运算符。
+pgvector==0.5.1

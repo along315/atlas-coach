@@ -366,3 +366,24 @@ def test_live_tool_round_trip() -> None:
     answer = live(body)
     assert answer["finish_reason"] == "stop"
     assert "天蓝色" in answer["message"]["content"]
+
+
+@pytest.mark.parametrize("count", [1, 2, 10])
+def test_coach_grammar_has_no_business_values(cli: dict, count: int) -> None:
+    """接收模拟进程记录字典 cli 和题数整数 count，核对内置约束只含结构，无返回，异常抛 AssertionError。"""
+    from app.coach_ai import cli_format
+
+    prompt = "独立题材不应出现在进程参数中"
+    response = cli_format({"考题材料": [{"问题": prompt}] * count})
+    body = question(prompt) | {"response_format": response}
+    item = {"prompt": prompt, "opening": "您好。", "closing": "您有什么偏好？"}
+    cli["out"] = json.dumps({"items": [item] * count}, ensure_ascii=False).encode()
+    llm.complete(body)
+    args, _, data = cli["runs"][-1]
+    assert args[-2] == "--format" and prompt not in str(args) and prompt in data.decode()
+    schema = json.loads(args[-1])
+    assert schema["properties"]["items"]["maxItems"] == schema["properties"]["items"]["minItems"] == count
+    # 即便调用者仿用了内置名称，任何附加的描述和值都不能拼到命令行。
+    response["json_schema"]["schema"]["description"] = prompt
+    llm.complete(body)
+    assert cli["runs"][-1][0][-2:] == ["--format", "json"]
