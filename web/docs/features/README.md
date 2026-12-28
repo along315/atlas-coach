@@ -1,0 +1,5 @@
+# 销售训练营前端功能版本
+
+| 分支 | 需求 | 交互设计 | 发布与验收 |
+|---|---|---|---|
+| f-261228-atlas-coach | [功能需求](f-261228-atlas-coach/requirements.md) | [页面与数据](f-261228-atlas-coach/design.md) | [发布](f-261228-atlas-coach/release.md) |
